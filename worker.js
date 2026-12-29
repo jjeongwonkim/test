@@ -85,7 +85,16 @@ async function readEvents(url, db) {
   return Response.json({ events: results }, { headers: NO_STORE });
 }
 
-async function clickArticle(method, headers, token, db) {
+async function recordClick(db, token) {
+  try {
+    await db.prepare("INSERT INTO events (kind, token, occurred_at) VALUES ('click', ?, ?)")
+      .bind(token, new Date().toISOString()).run();
+  } catch {
+    console.warn("Unable to record a click");
+  }
+}
+
+async function clickArticle(method, headers, token, db, ctx) {
   const row = await db.prepare("SELECT destination FROM targets WHERE token = ?").bind(token).first();
   if (!row?.destination) return error(404, "Article link not found");
   if (method === "GET"
@@ -93,12 +102,7 @@ async function clickArticle(method, headers, token, db) {
     && (headers.get("Sec-Fetch-Mode") ?? "navigate") === "navigate"
     && (headers.get("Sec-Fetch-Dest") ?? "document") === "document"
     && !automaticRequest(headers)) {
-    try {
-      await db.prepare("INSERT INTO events (kind, token, occurred_at) VALUES ('click', ?, ?)")
-        .bind(token, new Date().toISOString()).run();
-    } catch {
-      console.warn("Unable to record a click");
-    }
+    ctx.waitUntil(recordClick(db, token));
   }
   return new Response(null, {
     status: 302,
@@ -123,7 +127,7 @@ async function openPixel(method, headers, token, db) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const { method, headers } = request;
     try {
@@ -142,7 +146,7 @@ export default {
       if (method === "GET" || method === "HEAD") {
         const click = /^\/r\/([^/]+)$/.exec(url.pathname);
         const open = /^\/o\/([^/]+)\.gif$/.exec(url.pathname);
-        if (click && UUID.test(click[1])) return await clickArticle(method, headers, click[1].toLowerCase(), env.DB);
+        if (click && UUID.test(click[1])) return await clickArticle(method, headers, click[1].toLowerCase(), env.DB, ctx);
         if (open && UUID.test(open[1])) return await openPixel(method, headers, open[1].toLowerCase(), env.DB);
       }
       return error(404, "Not found");

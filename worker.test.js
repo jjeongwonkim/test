@@ -7,12 +7,40 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+
+import worker from "./worker.js";
 
 const wrangler = "node_modules/wrangler/bin/wrangler.js";
 const testEnv = { ...process.env, WRANGLER_SEND_METRICS: "false", WRANGLER_HIDE_BANNER: "true", CI: "true" };
 const fixtureToken = "local-test-fixture-api-token-00000000";
 const auth = { Authorization: `Bearer ${fixtureToken}` };
 const browser = { "User-Agent": "Mozilla/5.0", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document" };
+
+test("Worker returns the article redirect while the click write is pending", { timeout: 1000 }, async () => {
+  const destination = "https://example.com/article";
+  const token = randomUUID();
+  const write = Promise.withResolvers();
+  const scheduled = [];
+  const db = {
+    prepare(statement) {
+      assert.match(statement, /SELECT destination|INSERT INTO events/);
+      return {
+        bind(boundToken) {
+          assert.equal(boundToken, token);
+          return { first: async () => ({ destination }), run: () => write.promise };
+        },
+      };
+    },
+  };
+  const response = await worker.fetch(new Request(`https://relay.example/r/${token}`, { headers: browser }),
+    { DB: db }, { waitUntil: (promise) => scheduled.push(promise) });
+  assert.equal(response.status, 302);
+  assert.equal(response.headers.get("Location"), destination);
+  assert.equal(scheduled.length, 1);
+  write.resolve();
+  await scheduled[0];
+});
 
 async function localWorker(t) {
   const storage = await mkdtemp(join(tmpdir(), "relay-worker-"));
@@ -98,7 +126,13 @@ test("Worker records clicks and one open per token, protects feed, and never cha
   }
   assert.equal((await request("/v1/events")).status, 401);
   assert.equal((await request("/v1/events?limit=501", { headers: auth })).status, 422);
-  const { events } = await (await request("/v1/events", { headers: auth })).json();
+  let events;
+  const deadline = Date.now() + 2000;
+  do {
+    ({ events } = await (await request("/v1/events", { headers: auth })).json());
+    if (events.length === 3) break;
+    await delay(50);
+  } while (Date.now() < deadline);
   assert.deepEqual(events.map(({ kind, token }) => [kind, token]), [["click", click], ["click", click], ["open", open]]);
   const after = await (await request(`/v1/events?after=${events[1].id}`, { headers: auth })).json();
   assert.deepEqual(after.events, events.slice(2));
