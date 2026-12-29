@@ -14,7 +14,7 @@ These steps use Workers Free, a D1 database, and a `workers.dev` HTTPS address. 
 4. Apply the database migration and deploy the Worker.
 
    ```sh
-   npx wrangler d1 migrations apply DB --remote --config wrangler.production.json --yes
+   npx wrangler d1 migrations apply DB --remote --config wrangler.production.json --force
    npx wrangler deploy --config wrangler.production.json
    npx wrangler secret put RELAY_API_TOKEN --config wrangler.production.json
    ```
