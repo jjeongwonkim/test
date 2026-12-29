@@ -1,6 +1,7 @@
 .env
-relay.env
-.venv/
+.dev.vars*
+.wrangler/
+node_modules/
+wrangler.production.json
 __pycache__/
-*.sqlite3*
 .pytest_cache/
